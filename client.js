@@ -137,6 +137,7 @@ window.__ModuleLoader__.load({
       largeLibraryHint: '曲库较大，已启用分页加载。',
       audioError: '音频播放失败',
       streamUnavailable: '曲目暂时无法播放，请稍后重试或选择其他歌曲。',
+      streamMissing: '曲目在 NAS 上已不存在，已从队列移除。',
       audioRetry: '重试播放',
       compatLoading: '正在准备兼容音轨…',
       compatError: '兼容播放失败：ffmpeg 与浏览器 MSE 均不可用',
@@ -494,6 +495,7 @@ window.__ModuleLoader__.load({
       largeLibraryHint: 'Large library; paging is enabled.',
       audioError: 'Audio playback failed',
       streamUnavailable: 'This track is temporarily unavailable. Try again or pick another song.',
+      streamMissing: 'This track no longer exists on the NAS; it was removed from the queue.',
       audioRetry: 'Retry audio',
       compatLoading: 'Preparing compatible audio…',
       compatError: 'Compatibility playback failed: ffmpeg and browser MSE are unavailable.',
@@ -946,6 +948,7 @@ window.__ModuleLoader__.load({
     let floatWindowClose = null;
     let autoplayBlocked = false;
     let gestureResumeArmed = false;
+    const probedMissing = new Set();
     let gestureResumedAt = 0;
 
     /** Chromium reports a blocked autoplay as NotAllowedError. */
@@ -1157,9 +1160,35 @@ window.__ModuleLoader__.load({
         body: { action: 'error', clientId, message: 'Audio element failed to load the stream' },
       }).catch(() => {});
       if (!wasCompat) {
+        void probeMissingStream(failedId);
         setTimeout(() => {
           void refreshState();
         }, 500);
+      }
+    }
+
+    async function probeMissingStream(trackId) {
+      if (!trackId || probedMissing.has(trackId)) return;
+      probedMissing.add(trackId);
+      try {
+        await apiFetch(`/stream-probe?guid=${encodeURIComponent(trackId)}`);
+        return;
+      } catch (error) {
+        if (!error || error.code !== 'not_found') return;
+      }
+      const player = store.snapshot && store.snapshot.player;
+      if (!player || !player.track || player.track.id !== trackId) return;
+      showToast(translate('streamMissing'), 'info');
+      try {
+        const remaining = player.queueTotal > 1;
+        await apiFetch('/queue', { method: 'POST', body: { action: 'remove', trackIds: [trackId] } });
+        failedTrackId = null;
+        audioTrackId = null;
+        audioSource = '';
+        if (remaining) await postPlayer({ action: 'resume' });
+        await refreshState();
+      } catch (error) {
+        showError(translate, error);
       }
     }
 

@@ -145,3 +145,12 @@ test('client streams local-ffmpeg compatibility audio instead of buffering', asy
   assert.match(source, /store\.snapshot\.compat\.backend/);
   assert.match(source, /compatErrorDetail/);
 });
+
+test('client probes a failed stream and removes a missing queue item', async () => {
+  const fs = await import('node:fs/promises');
+  const path = await import('node:path');
+  const source = await fs.readFile(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'client.js'), 'utf8');
+  assert.match(source, /\/stream-probe\?guid=/);
+  assert.match(source, /streamMissing/);
+  assert.match(source, /action: 'remove', trackIds: \[trackId\]/);
+});

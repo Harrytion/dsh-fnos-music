@@ -2090,6 +2090,47 @@ export class MusicBridge {
     return result;
   }
 
+  /** Probe whether the original stream is real media or a fnOS JSON error. */
+  async probeStream(guid: string): Promise<Result<{ available: boolean }>> {
+    const id = guid.trim();
+    if (id === '' || id.length > 300 || /[\s&?#]/.test(id)) {
+      return fail('bad_request', 'Invalid track guid');
+    }
+    const result = await this.connection.stream('/track/stream', {
+      query: { guid: id },
+      headers: { range: 'bytes=0-1' },
+      timeoutMs: 20_000,
+    });
+    if (result.ok !== true) {
+      if (result.error.status === 404) return fail('not_found', 'Track stream not found', { status: 404 });
+      return result;
+    }
+    const contentType = String(result.data.headers['content-type'] ?? '').toLowerCase();
+    if (contentType.startsWith('audio/') || contentType.startsWith('video/') || contentType.includes('octet-stream')) {
+      result.data.stream.destroy();
+      return { ok: true, data: { available: true } };
+    }
+    const body = await readStreamBuffer(result.data.stream, 16 * 1024).catch(() => undefined);
+    result.data.stream.destroy();
+    let message = 'Track stream not found';
+    let detail: string | undefined;
+    if (body !== undefined && body.ok === true) {
+      try {
+        const parsed = JSON.parse(body.data.toString('utf8')) as Record<string, unknown>;
+        const candidate = str(parsed.msg) || str(parsed.message);
+        if (candidate !== '') message = candidate;
+        const code = Number(parsed.code);
+        if (Number.isFinite(code)) detail = `code=${code}`;
+      } catch {
+        // Leave the generic message.
+      }
+    }
+    return fail('not_found', message, {
+      status: 404,
+      ...(detail !== undefined ? { detail } : {}),
+    });
+  }
+
   async stream(guid: string, range: string, ifRange: string, method: 'GET' | 'HEAD' = 'GET'): Promise<Result<StreamResponse>> {
     const id = guid.trim();
     if (id === '' || id.length > 300 || /[\s&?#]/.test(id)) {
@@ -2108,6 +2149,33 @@ export class MusicBridge {
       this.log({ at: Date.now(), kind: 'error', code: result.error.code, trackId: id, message: result.error.message });
       if (result.error.status === 404) return fail('not_found', 'Track stream not found', { status: 404 });
       return result;
+    }
+    if (method === 'GET') {
+      // fnOS reports a missing resource as HTTP 200 with a JSON body. Never
+      // forward that body to <audio> as if it were media.
+      const contentType = String(result.data.headers['content-type'] ?? '').toLowerCase();
+      if (contentType.includes('application/json') || contentType.includes('text/html')) {
+        const body = await readStreamBuffer(result.data.stream, 16 * 1024).catch(() => undefined);
+        result.data.stream.destroy();
+        let message = 'Track stream unavailable';
+        let detail: string | undefined;
+        if (body !== undefined && body.ok === true) {
+          try {
+            const parsed = JSON.parse(body.data.toString('utf8')) as Record<string, unknown>;
+            const candidate = str(parsed.msg) || str(parsed.message);
+            if (candidate !== '') message = candidate;
+            const code = Number(parsed.code);
+            if (Number.isFinite(code)) detail = `code=${code}`;
+          } catch {
+            // Leave the generic message.
+          }
+        }
+        this.log({ at: Date.now(), kind: 'error', code: 'not_found', trackId: id, message });
+        return fail('not_found', message, {
+          status: 404,
+          ...(detail !== undefined ? { detail } : {}),
+        });
+      }
     }
     this.activeStreams.add(result.data.stream);
     result.data.stream.once('close', () => {

@@ -579,6 +579,16 @@ export function registerRoutes(scope: DshScope, bridge: MusicBridge): void {
     });
   });
 
+  route('GET', '/stream-probe', async (request, response) => {
+    const guid = queryOf(request).get('guid') ?? '';
+    const result = await bridge.probeStream(guid);
+    if (result.ok !== true) {
+      sendError(response, result.error);
+      return;
+    }
+    sendJson(response, 200, { ok: true, available: true });
+  });
+
   route('GET', '/stream', async (request, response) => {
     const query = queryOf(request);
     const guid = query.get('guid') ?? '';

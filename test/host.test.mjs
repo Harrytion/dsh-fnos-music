@@ -379,6 +379,18 @@ test('Host routes and Agent tools work end-to-end against a mock fnOS NAS', asyn
     const missingStream = await call(dshBase, 'GET', '/fnos-music/stream?guid=missing');
     assert.equal(missingStream.status, 404, JSON.stringify(missingStream.body));
 
+    const jsonStream = await call(dshBase, 'GET', '/fnos-music/stream?guid=track-missing');
+    assert.equal(jsonStream.status, 404, JSON.stringify(jsonStream.body));
+    assert.match(String(jsonStream.body.error.message), /resource not found/);
+
+    const streamProbe = await call(dshBase, 'GET', '/fnos-music/stream-probe?guid=track-1');
+    assert.equal(streamProbe.status, 200, JSON.stringify(streamProbe.body));
+    assert.equal(streamProbe.body.available, true);
+
+    const missingProbe = await call(dshBase, 'GET', '/fnos-music/stream-probe?guid=track-missing');
+    assert.equal(missingProbe.status, 404, JSON.stringify(missingProbe.body));
+    assert.match(String(missingProbe.body.error.message), /resource not found/);
+
     if (findFfmpeg() !== undefined) {
       const compatStream = await call(dshBase, 'GET', '/fnos-music/compat-stream?guid=track-1');
       assert.equal(compatStream.status, 200, JSON.stringify(compatStream.body));

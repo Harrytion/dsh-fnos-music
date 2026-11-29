@@ -348,6 +348,13 @@ export function startMockNas() {
         send(404, '', {});
         return;
       }
+      if (guid === 'track-missing') {
+        send(200, JSON.stringify({ code: 100005, msg: 'resource not found', data: null }), {
+          'content-type': 'application/json; charset=utf-8',
+          'content-length': '54',
+        });
+        return;
+      }
       const range = String(request.headers.range ?? '');
       const match = /^bytes=(\d+)-(\d*)$/.exec(range);
       if (match === null) {
